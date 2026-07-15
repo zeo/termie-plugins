@@ -4,7 +4,7 @@ termie plugins are **separate processes** that termie launches and talks to over
 newline-delimited JSON on stdin/stdout, so a plugin can be written in any
 language. It renders widgets in termie's side dock and reacts to host events. The
 protocol is documented in termie's
-[`docs/plugin-system-plan.md`](https://github.com/lintowe/termie/blob/main/docs/plugin-system-plan.md);
+[`docs/plugin-system-plan.md`](https://github.com/zeo/termie/blob/main/docs/plugin-system-plan.md);
 the reference plugins here (`tamagotchi`, `relay`) are worked examples.
 
 ## Trust model — read this first

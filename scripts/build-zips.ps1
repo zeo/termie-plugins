@@ -6,7 +6,7 @@ param()
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $dist = Join-Path $root 'dist'
-$rawBase = 'https://raw.githubusercontent.com/lintowe/termie-plugins/main/dist'
+$rawBase = 'https://raw.githubusercontent.com/zeo/termie-plugins/main/dist'
 
 New-Item -ItemType Directory -Force $dist | Out-Null
 # drop stale zips so renamed/removed versions don't linger

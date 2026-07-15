@@ -1,6 +1,6 @@
 # termie-plugins
 
-The plugin registry for [termie](https://github.com/lintowe/termie) — the source
+The plugin registry for [termie](https://github.com/zeo/termie) — the source
 for every plugin plus the catalog its in-app store reads.
 
 `index.json` (repo root) is fetched by termie's marketplace (command palette →
