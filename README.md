@@ -34,6 +34,11 @@ plugin can be written in any language, not just Rust.
 pwsh scripts/build-zips.ps1   # builds every plugin, refreshes dist/ + index.json
 ```
 
+The script stages every plugin before it updates the catalog. If a build or
+packaging step fails, the previous `index.json` and `dist/` stay intact.
+Run `pwsh tests/build-zips.ps1` to check both failure and success paths with
+temporary fixtures, without rebuilding the plugins.
+
 Then commit the updated `index.json` + `dist/*.zip` and push. termie's store reads
 `index.json` straight from `main`, so a push publishes.
 
