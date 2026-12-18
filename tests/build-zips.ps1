@@ -28,7 +28,14 @@ try {
         (Get-Content "$dist/first-1.0.zip" -Raw) -ne 'previous zip' -or
         !(Test-Path "$dist/stale.zip")) { throw 'failed build modified published files' }
 
-    Set-Content "$root/second/target/release/second.exe" 'second build'
+    # Exercise a binary larger than the copy buffer and verify that the
+    # publisher preserves both its bytes and the original ZIP timestamps.
+    $payload = [byte[]]::new(1MB + 73)
+    [Random]::new(184).NextBytes($payload)
+    $builtBinary = "$root/second/target/release/second.exe"
+    [IO.File]::WriteAllBytes($builtBinary, $payload)
+    $timestamp = [DateTime]::new(2024, 2, 12, 10, 8, 2)
+    [IO.File]::SetLastWriteTime($builtBinary, $timestamp)
     & "$scripts/build-zips.ps1"
     $index = Get-Content "$root/index.json" -Raw | ConvertFrom-Json
     if (($index.plugins.id -join ',') -ne 'first,second') { throw 'incomplete catalog' }
@@ -39,8 +46,22 @@ try {
         $id = $plugin.id
         $zip = [IO.Compression.ZipFile]::OpenRead("$dist/$id-1.0.zip")
         try {
-            if ($zip.Entries.Count -ne 2 -or !$zip.GetEntry('plugin.json') -or !$zip.GetEntry("$id.exe")) {
+            if (($zip.Entries.FullName -join ',') -cne "plugin.json,$id.exe") {
                 throw "$id archive must contain only the manifest and executable at root"
+            }
+            foreach ($entry in $zip.Entries) {
+                $executable = $entry.Name -ceq "$id.exe"
+                $source = if ($executable) { "$root/$id/target/release/$id.exe" } else { "$root/$id/plugin.json" }
+                $stream = $entry.Open()
+                try {
+                    $actual = (Get-FileHash -InputStream $stream).Hash
+                } finally { $stream.Dispose() }
+                if ($actual -ne (Get-FileHash -LiteralPath $source).Hash) {
+                    throw "$id/$($entry.Name) does not match the source file"
+                }
+                if ($id -eq 'second' -and $executable -and $entry.LastWriteTime.DateTime -ne $timestamp) {
+                    throw 'archive did not preserve the executable timestamp'
+                }
             }
         } finally { $zip.Dispose() }
     }

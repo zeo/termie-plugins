@@ -8,6 +8,29 @@ $root = Split-Path $PSScriptRoot -Parent
 $dist = Join-Path $root 'dist'
 $rawBase = 'https://raw.githubusercontent.com/zeo/termie-plugins/main/dist'
 
+# Compress-Archive uses update mode and flushes every 4 KiB, even for brand-new
+# archives. Stream each of the two known files directly into a fresh ZIP.
+function New-PluginArchive {
+    param([string] $Path, [string[]] $Files)
+    $archive = [IO.Compression.ZipFile]::Open($Path, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in $Files) {
+            $inputFile = [IO.File]::OpenRead($file)
+            try {
+                $entry = $archive.CreateEntry([IO.Path]::GetFileName($file), [IO.Compression.CompressionLevel]::Optimal)
+                $timestamp = [IO.File]::GetLastWriteTime($file)
+                if ($timestamp.Year -lt 1980) {
+                    Write-Warning "'$file' has LastWriteTime earlier than 1980. Storing 1980-01-01 in the ZIP entry."
+                    $timestamp = [DateTime]::new(1980, 1, 1)
+                }
+                $entry.LastWriteTime = $timestamp
+                $outputEntry = $entry.Open()
+                try { $inputFile.CopyTo($outputEntry) } finally { $outputEntry.Dispose() }
+            } finally { $inputFile.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+}
+
 # Keep the last good release intact until every plugin has built and packed.
 $stage = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $stage | Out-Null
@@ -33,7 +56,7 @@ try {
 
         # passing the two files directly keeps both at the zip root
         $zip = "$($m.id)-$($m.version).zip"
-        Compress-Archive -LiteralPath $manifest, $exe -DestinationPath (Join-Path $stage $zip)
+        New-PluginArchive -Path (Join-Path $stage $zip) -Files $manifest, $exe
 
         $entries += [ordered]@{
             id          = $m.id
