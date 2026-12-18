@@ -1,0 +1,17 @@
+[package]
+name = "focus-dock"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A quiet focus and break timer for Termie's dock"
+
+[workspace]
+
+[[bin]]
+name = "focus-dock"
+path = "main.rs"
+
+[profile.release]
+opt-level = 3
+strip = true
+panic = "abort"

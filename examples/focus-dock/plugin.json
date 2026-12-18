@@ -1,0 +1,12 @@
+{
+  "id": "focus-dock",
+  "name": "Focus Dock",
+  "version": "0.1.0",
+  "api_version": 1,
+  "description": "A quiet, offline 25-minute focus and 5-minute break timer in the dock.",
+  "entry": {
+    "cmd": "focus-dock.exe",
+    "args": []
+  },
+  "permissions": []
+}

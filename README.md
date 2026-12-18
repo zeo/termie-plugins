@@ -15,6 +15,10 @@ the manifest `id`, and installs under `%APPDATA%\termie\plugins\<id>\`.
 | `tamagotchi` | Tamagotchi | an animated dock pet you can pet/feed; reacts to focus + bell (Tier-2 graphics demo) |
 | `relay` | Session Relay | the inter-plugin message bus, logging the `chat` topic |
 
+## Source-only examples
+
+- [Focus Dock](examples/focus-dock): a quiet focus/break timer with build instructions. Not listed in the marketplace.
+
 ## Layout
 
 ```
