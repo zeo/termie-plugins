@@ -258,15 +258,17 @@ impl Pet {
                 self.joy = j;
             }
         }
+        // A hop can cross the start of a nap. Expire it even while asleep,
+        // before bob() subtracts the current frame from its deadline.
+        if self.action_end != 0 && f >= self.action_end {
+            self.action_end = 0;
+        }
         if self.sleeping() {
             return;
         }
         if f >= self.next_blink {
             self.blink_until = f + 1;
             self.next_blink = f + self.rand_range(18, 46);
-        }
-        if self.action_end != 0 && f >= self.action_end {
-            self.action_end = 0;
         }
         if self.action_end == 0 && f >= self.action_at && f >= self.excite_end && f >= self.pet_end {
             self.action_end = f + 6;
@@ -552,6 +554,26 @@ mod tests {
         let mut frame = String::from("prefix:");
         push_escaped(&mut frame, "a \"quote\"\\\nb");
         assert_eq!(frame, "prefix:a \\\"quote\\\"\\\\\\nb");
+    }
+
+
+    #[test]
+    fn idle_hop_expires_during_a_nap() {
+        let mut p = Pet::new();
+        p.rng = 18; // a scheduled idle hop ends at tick 462, just after nap onset
+        p.tier2 = true;
+        for _ in 0..461 {
+            p.tick();
+        }
+        assert!(p.sleeping());
+        assert_eq!(p.action_end, 462);
+        assert_eq!(p.bob(), hop_curve(1));
+        for _ in 462..=480 {
+            p.tick();
+            assert!(p.sleeping());
+            assert_eq!(p.bob(), [0.0, 0.012, 0.022, 0.012][((p.frame / 8) % 4) as usize]);
+            assert_eq!(p.action_end, 0);
+        }
     }
 
     #[test]
