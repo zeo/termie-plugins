@@ -18,6 +18,7 @@
 //! protocol: newline-delimited json. host events arrive on stdin; commands go
 //! out on stdout. see plugins/README.md for the full contract.
 
+use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -44,8 +45,7 @@ const TRACK: &str = "ink3";
 const LABEL: &str = "mute";
 
 /// minimal json string escaper (the only json we emit is widget text)
-fn esc(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
+fn push_escaped(out: &mut String, s: &str) {
     for c in s.chars() {
         match c {
             '"' => out.push_str("\\\""),
@@ -54,7 +54,6 @@ fn esc(s: &str) -> String {
             _ => out.push(c),
         }
     }
-    out
 }
 
 /// pull the host's api version out of a `hello` line without a json dependency
@@ -320,25 +319,28 @@ impl Pet {
     /// the Tier-2 view: a pixel creature drawn from rects + text, plus two
     /// segmented gauges. coordinates are normalized 0..1 within the canvas box
     fn v2_line(&self) -> String {
-        let mut d: Vec<String> = Vec::with_capacity(48);
+        let mood = self.mood();
+        // One frame is about 3 KiB. Write its commands into the wire buffer
+        // directly rather than allocating and joining one String per primitive.
+        let mut d = String::with_capacity(4096);
+        write!(d, "{{\"t\":\"update_widget\",\"widget\":{{\"id\":\"pet\",\"title\":\"tama · {}\",\"lines\":[],\"canvas_h\":150,\"draw\":[", mood.word()).unwrap();
         macro_rules! rect {
             ($x:expr, $y:expr, $w:expr, $h:expr, $c:expr) => {
-                d.push(format!(
-                    "{{\"t\":\"rect\",\"x\":{:.4},\"y\":{:.4},\"w\":{:.4},\"h\":{:.4},\"color\":\"{}\"}}",
+                write!(
+                    d,
+                    "{{\"t\":\"rect\",\"x\":{:.4},\"y\":{:.4},\"w\":{:.4},\"h\":{:.4},\"color\":\"{}\"}},",
                     $x as f32, $y as f32, $w as f32, $h as f32, $c
-                ))
+                ).unwrap()
             };
         }
         macro_rules! text {
-            ($x:expr, $y:expr, $s:expr, $c:expr) => {
-                d.push(format!(
-                    "{{\"t\":\"text\",\"x\":{:.4},\"y\":{:.4},\"text\":\"{}\",\"color\":\"{}\"}}",
-                    $x as f32, $y as f32, esc($s), $c
-                ))
-            };
+            ($x:expr, $y:expr, $s:expr, $c:expr) => {{
+                write!(d, "{{\"t\":\"text\",\"x\":{:.4},\"y\":{:.4},\"text\":\"", $x as f32, $y as f32).unwrap();
+                push_escaped(&mut d, $s);
+                write!(d, "\",\"color\":\"{}\"}},", $c).unwrap();
+            }};
         }
 
-        let mood = self.mood();
         let dy = self.bob();
         let asleep = mood == Mood::Sleepy;
         let closed = asleep || self.blinking();
@@ -429,26 +431,25 @@ impl Pet {
         }
 
         // gauges: label + ten segments each
-        let seg = |d: &mut Vec<String>, y: f32, fill: u8, color: &str| {
+        let seg = |d: &mut String, y: &str, fill: u8, color: &str| {
             for i in 0..10u8 {
                 let sx = 0.31 + (i as f32) * (0.045 + 0.013);
                 let c = if i < fill { color } else { TRACK };
-                d.push(format!(
-                    "{{\"t\":\"rect\",\"x\":{:.4},\"y\":{:.4},\"w\":0.0450,\"h\":0.0500,\"color\":\"{}\"}}",
+                write!(
+                    d,
+                    "{{\"t\":\"rect\",\"x\":{:.4},\"y\":{},\"w\":0.0450,\"h\":0.0500,\"color\":\"{}\"}},",
                     sx, y, c
-                ));
+                ).unwrap();
             }
         };
         text!(0.03, 0.69, "food", LABEL);
-        seg(&mut d, 0.71, self.food_fill(), FOOD);
+        seg(&mut d, "0.7100", self.food_fill(), FOOD);
         text!(0.03, 0.85, "joy", LABEL);
-        seg(&mut d, 0.87, self.joy_fill(), JOY);
+        seg(&mut d, "0.8700", self.joy_fill(), JOY);
 
-        format!(
-            "{{\"t\":\"update_widget\",\"widget\":{{\"id\":\"pet\",\"title\":\"tama · {}\",\"lines\":[],\"canvas_h\":150,\"draw\":[{}]}}}}\n",
-            mood.word(),
-            d.join(",")
-        )
+        d.pop(); // Each primitive, including the final gauge segment, ends in a comma.
+        d.push_str("]}}\n");
+        d
     }
 }
 
@@ -538,6 +539,53 @@ fn main() {
             let mut o = out.lock().unwrap();
             let _ = o.write_all(l.as_bytes());
             let _ = o.flush();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_escapes_into_the_existing_frame() {
+        let mut frame = String::from("prefix:");
+        push_escaped(&mut frame, "a \"quote\"\\\nb");
+        assert_eq!(frame, "prefix:a \\\"quote\\\"\\\\\\nb");
+    }
+
+    #[test]
+    fn tier2_wire_frames_match_the_existing_renderer() {
+        // Representative neutral, happy, hungry, glum, sleeping, excited and
+        // petted poses. Fingerprints include every primitive, both gauges, the
+        // protocol envelope and its newline terminator.
+        let cases = [
+            (45, 54, 4, 0), (10, 85, 7, 0), (95, 63, 24, 0),
+            (24, 15, 98, 0), (50, 44, 500, 0), (40, 58, 28, 1),
+            (20, 67, 21, 2),
+        ];
+        let expected = [
+            0x8191cbce0968a3be, 0x77a692da2ed8c096, 0x7c44f0dc0aa49d07,
+            0x91e8a8a644683e28, 0xa10f532818bf2e9d, 0x3daabbe7118e72ef,
+            0x3bbfccd5aa64be86,
+        ];
+        for ((hunger, joy, frame, reaction), hash) in cases.into_iter().zip(expected) {
+            let mut p = Pet::new();
+            p.tier2 = true;
+            p.hunger = hunger;
+            p.joy = joy;
+            p.frame = frame;
+            p.blink_until = 7;
+            match reaction {
+                1 => p.on_bell(),
+                2 => p.on_pet(),
+                _ => {}
+            }
+            let line = p.widget_line();
+            let fingerprint = line.bytes().fold(0xcbf29ce484222325u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            });
+            assert_eq!(fingerprint, hash, "frame {frame}");
         }
     }
 }
