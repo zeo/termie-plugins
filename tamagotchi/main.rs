@@ -56,6 +56,51 @@ fn push_escaped(out: &mut String, s: &str) {
     }
 }
 
+fn push_coord(out: &mut String, value: f32) {
+    if !(0.0..=1.0).contains(&value) || value.is_sign_negative() {
+        write!(out, "{value:.4}").unwrap();
+        return;
+    }
+    // f64 can represent the f32 significand times 10,000 exactly. Round
+    // ties to even, just like the normal {:.4} formatter.
+    let n = (f64::from(value) * 10_000.0).round_ties_even() as u16;
+    let digits = [
+        b'0' + (n / 10_000) as u8,
+        b'.',
+        b'0' + (n / 1_000 % 10) as u8,
+        b'0' + (n / 100 % 10) as u8,
+        b'0' + (n / 10 % 10) as u8,
+        b'0' + (n % 10) as u8,
+    ];
+    out.push_str(std::str::from_utf8(&digits).unwrap());
+}
+
+fn push_rect(out: &mut String, x: f32, y: f32, w: f32, h: f32, color: &str) {
+    out.push_str("{\"t\":\"rect\",\"x\":");
+    push_coord(out, x);
+    out.push_str(",\"y\":");
+    push_coord(out, y);
+    out.push_str(",\"w\":");
+    push_coord(out, w);
+    out.push_str(",\"h\":");
+    push_coord(out, h);
+    out.push_str(",\"color\":\"");
+    out.push_str(color);
+    out.push_str("\"},");
+}
+
+fn push_text(out: &mut String, x: f32, y: f32, text: &str, color: &str) {
+    out.push_str("{\"t\":\"text\",\"x\":");
+    push_coord(out, x);
+    out.push_str(",\"y\":");
+    push_coord(out, y);
+    out.push_str(",\"text\":\"");
+    push_escaped(out, text);
+    out.push_str("\",\"color\":\"");
+    out.push_str(color);
+    out.push_str("\"},");
+}
+
 /// pull the host's api version out of a `hello` line without a json dependency
 fn host_api_version(line: &str) -> u32 {
     let Some(i) = line.find("\"api_version\"") else {
@@ -328,19 +373,13 @@ impl Pet {
         write!(d, "{{\"t\":\"update_widget\",\"widget\":{{\"id\":\"pet\",\"title\":\"tama · {}\",\"lines\":[],\"canvas_h\":150,\"draw\":[", mood.word()).unwrap();
         macro_rules! rect {
             ($x:expr, $y:expr, $w:expr, $h:expr, $c:expr) => {
-                write!(
-                    d,
-                    "{{\"t\":\"rect\",\"x\":{:.4},\"y\":{:.4},\"w\":{:.4},\"h\":{:.4},\"color\":\"{}\"}},",
-                    $x as f32, $y as f32, $w as f32, $h as f32, $c
-                ).unwrap()
+                push_rect(&mut d, $x, $y, $w, $h, $c)
             };
         }
         macro_rules! text {
-            ($x:expr, $y:expr, $s:expr, $c:expr) => {{
-                write!(d, "{{\"t\":\"text\",\"x\":{:.4},\"y\":{:.4},\"text\":\"", $x as f32, $y as f32).unwrap();
-                push_escaped(&mut d, $s);
-                write!(d, "\",\"color\":\"{}\"}},", $c).unwrap();
-            }};
+            ($x:expr, $y:expr, $s:expr, $c:expr) => {
+                push_text(&mut d, $x, $y, $s, $c)
+            };
         }
 
         let dy = self.bob();
@@ -433,21 +472,17 @@ impl Pet {
         }
 
         // gauges: label + ten segments each
-        let seg = |d: &mut String, y: &str, fill: u8, color: &str| {
+        let seg = |d: &mut String, y: f32, fill: u8, color: &str| {
             for i in 0..10u8 {
                 let sx = 0.31 + (i as f32) * (0.045 + 0.013);
                 let c = if i < fill { color } else { TRACK };
-                write!(
-                    d,
-                    "{{\"t\":\"rect\",\"x\":{:.4},\"y\":{},\"w\":0.0450,\"h\":0.0500,\"color\":\"{}\"}},",
-                    sx, y, c
-                ).unwrap();
+                push_rect(d, sx, y, 0.045, 0.05, c);
             }
         };
         text!(0.03, 0.69, "food", LABEL);
-        seg(&mut d, "0.7100", self.food_fill(), FOOD);
+        seg(&mut d, 0.71, self.food_fill(), FOOD);
         text!(0.03, 0.85, "joy", LABEL);
-        seg(&mut d, "0.8700", self.joy_fill(), JOY);
+        seg(&mut d, 0.87, self.joy_fill(), JOY);
 
         d.pop(); // Each primitive, including the final gauge segment, ends in a comma.
         d.push_str("]}}\n");
@@ -573,6 +608,25 @@ mod tests {
             assert!(p.sleeping());
             assert_eq!(p.bob(), [0.0, 0.012, 0.022, 0.012][((p.frame / 8) % 4) as usize]);
             assert_eq!(p.action_end, 0);
+        }
+    }
+
+    #[test]
+    fn decimal_coordinates_match_rust_formatting_at_rounding_boundaries() {
+        let mut actual = String::new();
+        let mut check = |value: f32| {
+            actual.clear();
+            push_coord(&mut actual, value);
+            assert_eq!(actual, format!("{value:.4}"), "input {value:?}");
+        };
+        for decimal in 0..10_000 {
+            let halfway = ((f64::from(decimal) + 0.5) / 10_000.0) as f32;
+            for bits in halfway.to_bits() - 2..=halfway.to_bits() + 2 {
+                check(f32::from_bits(bits));
+            }
+        }
+        for value in [0.0, -0.0, 1.0, -0.01, 1.2, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            check(value);
         }
     }
 
